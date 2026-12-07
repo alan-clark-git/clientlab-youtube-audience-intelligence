@@ -20,12 +20,19 @@ FINDING_TYPES = {"problem", "desire", "failed_attempt", "objection", "language"}
 EVIDENCE_TYPES = {"experience", "opinion", "question", "agreement", "inference"}
 QUOTE_TYPES = {"problem", "desire", "other"}
 REPORT_SECTIONS = (
-    "Filter Check", "Executive Summary", "What They Don't Want", "What They Want",
-    "Voice-of-Customer Language Bank", "Audience Psychology & Marketing Insights",
-    "Potential Content Opportunities",
+    "1. Negatives — What They Don't Want",
+    "2. Positives — What They Want, Like & Value",
+    "3. Audience Insights",
 )
-REPORT_QUOTE = re.compile(r'(?:“([^”\r\n]+)”|"([^"\r\n]+)")(?:[ \t]+\[row ([1-9]\d*)\])?')
-ROW_REFERENCE = re.compile(r"\[rows? (\d+(?:,\s*\d+)*)\]")
+INSIGHT_SECTIONS = (
+    "Most Desired Outcomes", "What They Find Particularly Valuable", "Unspoken Desires & Latent Needs",
+    "Biggest Problems & Sources of Pain", "What's Holding Them Back", "What They Don't Want to Have to Do",
+    "Unanswered Questions", "Messaging & Positioning Opportunities", "Content Opportunities",
+)
+REPORT_TITLE = "Voice-of-Customer Research Report"
+REPORT_QUOTE = re.compile(r'“([^”\r\n]+)”|"([^"\r\n]+)"')
+SOURCE_REFERENCE = re.compile(r"\[rows?\s+\d|\[[^\]\r\n]+\]\(|https?://", re.I)
+NO_THEMES = "No supported themes in the retained comments."
 
 
 class AuditError(Exception):
@@ -200,7 +207,6 @@ def audit(run, manifest, brief=None):
         raise AuditError("The dataset no longer matches the collection manifest.")
     counts = dict.fromkeys(AUDIT_LABELS, 0)
     verified_quotes = {}
-    retained_rows = set()
     start, offset = 1, 0
     records = records_for(run)
     for number, path in enumerate(records, 1):
@@ -211,12 +217,10 @@ def audit(run, manifest, brief=None):
                 raise AuditError(f"Dataset coverage disagrees with batch {number}.")
         labels = validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")},
                                batch, AUDIT_LABELS, allow_legacy=True)
-        verified_quotes.update({(quote["row"], quote["text"]): quote.get("category")
-                                for quote in record["quotes"]})
-        for row, label in zip(batch["rows"], labels):
+        for quote in record["quotes"]:
+            verified_quotes.setdefault(quote["text"], set()).add(quote.get("category"))
+        for label in labels:
             counts[label] += 1
-            if label in RETAINED:
-                retained_rows.add(row["row"])
         start, offset = batch["next_row"], batch["next_offset"]
     if dataset.stat().st_size != offset or manifest["comments"] != start - 1:
         raise AuditError("The batch notes do not cover every collected comment. Continue with the next batch.")
@@ -225,7 +229,7 @@ def audit(run, manifest, brief=None):
     summary = {"batches": len(records), "processed": start - 1, "retained": retained,
                "excluded": start - 1 - retained, "breakdown": breakdown}
     if brief:
-        summary["report_words"] = verify_brief(brief, summary, manifest, verified_quotes, retained_rows)
+        summary["report_words"] = verify_brief(brief, summary, manifest, verified_quotes)
     return summary
 
 
@@ -234,53 +238,57 @@ def markdown_sections(content, level):
     return list(zip(pieces[1::2], pieces[2::2]))
 
 
-def quote_source(match):
-    return int(match[3]) if match[3] else None, match[1] or match[2]
+def verify_themes(body, category, verified_quotes):
+    if body.strip() == NO_THEMES:
+        if any(category in categories for categories in verified_quotes.values()):
+            raise AuditError("Include supported themes when verified quotes are available for this section.")
+        return
+    themes = markdown_sections(body, "###")
+    if not themes:
+        raise AuditError("Use a heading and exact quoted bullets for each supported theme.")
+    for heading, evidence in themes:
+        bullets = [line.strip() for line in evidence.splitlines() if line.strip()]
+        if not bullets:
+            raise AuditError(f"Add an exact customer quote under {heading}.")
+        for bullet in bullets:
+            quote = REPORT_QUOTE.fullmatch(bullet[2:]) if bullet.startswith("- ") else None
+            if not quote:
+                raise AuditError(f"Use exact quoted bullets under {heading}.")
+            phrase = quote[1] or quote[2]
+            if not verified_quotes[phrase].intersection({category, None}):
+                raise AuditError(f"A quote under {heading} has the wrong positive or negative category.")
 
 
-def verify_brief(path, summary, manifest, verified_quotes, retained_rows):
+def verify_brief(path, summary, manifest, verified_quotes):
     content = path.read_text(encoding="utf-8")
-    sections = markdown_sections(content, "###")
+    headings = markdown_sections(content, "#")
+    if not content.lstrip().startswith(f"# {REPORT_TITLE}\n") or [heading for heading, _ in headings] != [REPORT_TITLE]:
+        raise AuditError(f"Use the report title {REPORT_TITLE}.")
+    sections = markdown_sections(content, "##")
     if tuple(heading for heading, _ in sections) != REPORT_SECTIONS:
-        raise AuditError("Use Filter Check and all six research report headings in order.")
-    if any(not body.strip() for _, body in sections):
-        raise AuditError("Add content to every section. State when evidence is insufficient.")
-    sections = dict(sections)
-    filter_check = sections["Filter Check"]
-    totals = re.search(r"^Total comments: (\d+) \| [^\n]+?: (\d+) \(", filter_check, re.M)
-    if not totals or tuple(map(int, totals.groups())) != (summary["processed"], summary["retained"]):
-        raise AuditError("The Filter Check counts disagree with the batch records.")
-    if manifest["status"] != "complete" and not re.search(r"^Coverage: [^\s].*$", filter_check, re.M):
-        raise AuditError("Include a Coverage line in Filter Check for incomplete collection.")
-    for quoted in REPORT_QUOTE.finditer(content):
-        if quote_source(quoted) not in verified_quotes:
-            line = content.count("\n", 0, quoted.start()) + 1
-            raise AuditError(f"Quote on line {line} needs its exact verified batch excerpt and source [row N].")
-    for reference in ROW_REFERENCE.findall(content):
-        if any(int(row) not in retained_rows for row in reference.split(",")):
-            raise AuditError(f"Report reference must use retained rows: {reference}.")
-    bank = markdown_sections(sections["Voice-of-Customer Language Bank"], "####")
-    if [heading for heading, _ in bank] != ["Problem language", "Desire language"]:
-        raise AuditError("The language bank needs Problem language and Desire language subsections.")
-    bank_sources = set()
-    for (heading, body), category in zip(bank, ("problem", "desire")):
-        entries = [line.strip() for line in body.splitlines() if line.strip()]
-        if entries == ["No suitable exact phrases in the retained comments."]:
-            if category in verified_quotes.values():
-                raise AuditError(f"{heading} has verified phrases available.")
-            continue
-        if not entries:
-            raise AuditError(f"Add verified quotes or an evidence note under {heading}.")
-        for entry in entries:
-            quoted = REPORT_QUOTE.fullmatch(entry[2:]) if entry.startswith("- ") else None
-            if not quoted:
-                raise AuditError(f"Write each {heading} entry as a quoted bullet with its source row.")
-            source = quote_source(quoted)
-            if verified_quotes[source] not in {category, None}:
-                raise AuditError(f"Quote from row {source[0]} does not belong under {heading}.")
-            if source[1] in bank_sources:
-                raise AuditError("Include each exact phrase only once in the language bank.")
-            bank_sources.add(source[1])
+        raise AuditError("Use the Negatives, Positives and Audience Insights report headings in order.")
+    opening = content.split("\n## ", 1)[0]
+    if not re.search(r"^\*\*Channel:\*\* +\S.*$", opening, re.M):
+        raise AuditError("Include the channel name at the top of the report.")
+    for label, key in (("Total comments collected", "processed"), ("Relevant comments analysed", "retained")):
+        total = re.search(rf"^\*\*{label}:\*\* +(\d+)$", opening, re.M)
+        if not total or int(total[1]) != summary[key]:
+            raise AuditError(f"{label} disagrees with the batch records.")
+    if manifest["status"] != "complete" and not re.search(r"^\*\*Coverage:\*\* +\S", opening, re.M):
+        raise AuditError("Include a short coverage note at the top for incomplete collection.")
+    if SOURCE_REFERENCE.search(content):
+        raise AuditError("Keep row references and source links in the private research notes.")
+    for quote in REPORT_QUOTE.finditer(content):
+        if (quote[1] or quote[2]) not in verified_quotes:
+            line = content.count("\n", 0, quote.start()) + 1
+            raise AuditError(f"Quote on line {line} does not match an exact verified batch excerpt.")
+    for (_, body), category in zip(sections[:2], ("problem", "desire")):
+        verify_themes(body, category, verified_quotes)
+    insights = markdown_sections(sections[2][1], "###")
+    if tuple(heading for heading, _ in insights) != INSIGHT_SECTIONS:
+        raise AuditError("Use all nine Audience Insights headings in order.")
+    if any(not body.strip() for _, body in insights):
+        raise AuditError("Add the finding or state that evidence is insufficient under each insight heading.")
     return len(content.split())
 
 

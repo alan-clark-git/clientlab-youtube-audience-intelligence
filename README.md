@@ -20,7 +20,7 @@ During setup, choose whether to include all experience levels or exclude complet
 
 You can also give the agent a channel name or link. It will ask which channel you mean if the name is ambiguous. Start a fresh chat if the skill has just been installed and does not appear yet. You can also invoke it as `$youtube-audience-intelligence` in Codex or `/youtube-audience-intelligence` in Claude Code.
 
-Each run gets its own visible folder under `YouTube Audience Research` in your project. Open `voice-of-customer-report.md` for the report and `comments.md` to read the collected comments. Row references in the report point back to the original wording. The same folder holds the raw `comments.jsonl`, the video manifest and the batch notes.
+Each run gets its own visible folder under `YouTube Audience Research` in your project. Open `voice-of-customer-report.md` for the report and `comments.md` to read the collected comments. The same folder holds the raw `comments.jsonl`, the video manifest and the batch notes.
 
 ## Change, update or uninstall
 
