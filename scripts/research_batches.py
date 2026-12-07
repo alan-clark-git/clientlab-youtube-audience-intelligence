@@ -87,12 +87,34 @@ def record_labels():
     raise AuditError("The saved filtering preference must be A or B.")
 
 
+def order_grouped_labels(groups, batch, allowed_labels):
+    creator_flags = {row["row"]: row["is_creator"] is True for row in batch["rows"]}
+    assigned = {}
+    for label, rows in groups.items():
+        if label == "C" or label not in allowed_labels or not isinstance(rows, list):
+            raise AuditError("Group non-creator row numbers in lists under the allowed audience labels.")
+        for number in rows:
+            if type(number) is not int or number not in creator_flags:
+                raise AuditError("Each row number must be an integer within this batch.")
+            if creator_flags[number]:
+                raise AuditError(f"Row {number} is a confirmed creator. The script assigns C automatically.")
+            if number in assigned:
+                raise AuditError(f"Row {number} has more than one label.")
+            assigned[number] = label
+    missing = [number for number, creator in creator_flags.items() if not creator and number not in assigned]
+    if missing:
+        raise AuditError(f"Missing labels for rows: {', '.join(map(str, missing))}.")
+    return "".join("C" if creator else assigned[number] for number, creator in creator_flags.items())
+
+
 def validate_note(note, batch, allowed_labels):
     if not isinstance(note, dict) or set(note) != {"batch", "labels", "observations", "quotes"}:
         raise AuditError("Provide batch, labels, observations and quotes in the batch note.")
     if type(note["batch"]) is not int or note["batch"] != batch["batch"] or not batch["rows"]:
         raise AuditError("The note must describe the next nonempty batch.")
     labels = note["labels"]
+    if isinstance(labels, dict):
+        labels = order_grouped_labels(labels, batch, allowed_labels)
     if not isinstance(labels, str) or len(labels) != len(batch["rows"]) or set(labels).difference(allowed_labels):
         raise AuditError(f"Write exactly one {'/'.join(allowed_labels)} label for each batch row, in order.")
     for row, label in zip(batch["rows"], labels):
@@ -118,14 +140,15 @@ def validate_note(note, batch, allowed_labels):
         if phrase in checked:
             raise AuditError("Record each excerpt once per batch.")
         checked.add(phrase)
+    return labels
 
 
 def record_batch(run, note):
     batch = next_batch(run)
-    validate_note(note, batch, record_labels())
+    labels = validate_note(note, batch, record_labels())
     directory = run / "batch-notes"
     directory.mkdir(exist_ok=True)
-    record = {key: value for key, value in batch.items() if key != "rows"} | note
+    record = {key: value for key, value in batch.items() if key != "rows"} | note | {"labels": labels}
     target = directory / f"batch-{batch['batch']:08d}.json"
     with target.open("x", encoding="utf-8") as output:
         json.dump(record, output, ensure_ascii=False, indent=2)
@@ -148,10 +171,10 @@ def audit(run, manifest, brief=None):
         for key in ("start", "next_row", "start_offset", "next_offset"):
             if record.get(key) != batch[key]:
                 raise AuditError(f"Dataset coverage disagrees with batch {number}.")
-        validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")},
-                      batch, AUDIT_LABELS)
+        labels = validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")},
+                               batch, AUDIT_LABELS)
         verified_quotes.update(quote["text"] for quote in record["quotes"])
-        for label in record["labels"]:
+        for label in labels:
             counts[label] += 1
         start, offset = batch["next_row"], batch["next_offset"]
     if dataset.stat().st_size != offset or manifest["comments"] != start - 1:
