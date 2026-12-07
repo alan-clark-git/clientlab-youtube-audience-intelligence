@@ -10,7 +10,7 @@ Your AI looks for patterns in what people want, where they get stuck and what th
 
 Paste this into a local Codex or Claude Code chat.
 
-> Install ClientLab YouTube Audience Intelligence from https://github.com/alan-clark-git/clientlab-youtube-audience-intelligence. Read the README, ask me the A/B installation question, then install and verify the skill for this agent.
+> Install ClientLab YouTube Audience Intelligence from https://github.com/alan-clark-git/clientlab-youtube-audience-intelligence/blob/main/README.md. Fetch the current repository and read README.md from that copy before asking me the A/B setup question. Then install and verify the skill for this agent.
 
 During setup, choose whether to include all experience levels or exclude complete beginners. Your agent installs one skill, `youtube-audience-intelligence`, with its own Python environment. Allow downloads and access to your personal skills folder if your agent asks.
 
@@ -36,7 +36,7 @@ You can also give the agent a channel name or link. It will ask which channel yo
 
 ## Installation instructions for Codex and Claude Code
 
-1. Fetch this repository into a temporary local working area. A Git checkout or GitHub source archive works. Use the host running the user's local agent. Select `--agent codex` for Codex or `--agent claude-code` for Claude Code. Verify a Python 3.11+ interpreter that supports `venv` and `ensurepip`. On macOS use `python3` from [Python.org](https://www.python.org/downloads/macos/) or Homebrew. On Windows try `py -3` or `python` from [Python.org](https://www.python.org/downloads/windows/) or the user's package manager. On Linux use the distribution's Python and venv support, such as `python3` and `python3-venv` on Debian or Ubuntu. Guide the user if a prerequisite is missing. Use standard user-level installation where available and request permissions only for the blocked operation.
+1. Fetch this repository into a temporary local working area. A Git checkout or GitHub source archive works. Read `README.md` from that copy before asking any setup questions. Use the host running the user's local agent. Select `--agent codex` for Codex or `--agent claude-code` for Claude Code. Verify a Python 3.11+ interpreter that supports `venv` and `ensurepip`. On macOS use `python3` from [Python.org](https://www.python.org/downloads/macos/) or Homebrew. On Windows try `py -3` or `python` from [Python.org](https://www.python.org/downloads/windows/) or the user's package manager. On Linux use the distribution's Python and venv support, such as `python3` and `python3-venv` on Debian or Ubuntu. Guide the user if a prerequisite is missing. Use standard user-level installation where available and request permissions only for the blocked operation.
 2. Run `python3 install.py status --agent codex`, substituting the interpreter and agent as needed. [Codex user skills](https://developers.openai.com/api/reference/cli) go in `~/.agents/skills/` and [Claude Code personal skills](https://code.claude.com/docs/en/skills) go in `~/.claude/skills/`.
 3. For a fresh install or when status reports `migration_required: true`, ask this question verbatim before installing.
 
