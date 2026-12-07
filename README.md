@@ -4,7 +4,7 @@ A free research skill by Alan Clark, founder of [ClientLab](https://www.clientla
 
 Pick a YouTube creator who already attracts the people you want to reach. Give your AI the channel and tell it how many of the latest videos to analyse. If you ask for 30, it goes to the channel and gathers the comments and replies it can retrieve from those 30 videos.
 
-Your AI looks for patterns in what people want, where they get stuck and what they distrust. You get a short Audience Psychology Brief in the chat and a copy alongside the comments in your project.
+Your AI turns the comments into a voice-of-customer report for copywriting, messaging, positioning, offer development and content planning. It explains what people want, what they want to avoid and why. It also pulls out their exact words, shows which findings have the strongest support and turns those findings into marketing hypotheses and specific content ideas.
 
 ## Install
 
@@ -20,20 +20,24 @@ During setup, choose whether to include all experience levels or exclude complet
 
 You can also give the agent a channel name or link. It will ask which channel you mean if the name is ambiguous. Start a fresh chat if the skill has just been installed and does not appear yet. You can also invoke it as `$youtube-audience-intelligence` in Codex or `/youtube-audience-intelligence` in Claude Code.
 
-Each run gets its own visible folder under `YouTube Audience Research` in your project. Open `comments.md` to read the collected comments and `audience-psychology-brief.md` for the interpretation. The same folder holds the raw `comments.jsonl`, the video manifest and the batch notes.
+Each run gets its own visible folder under `YouTube Audience Research` in your project. Open `voice-of-customer-report.md` for the report and `comments.md` to read the collected comments. Row references in the report point back to the original wording. The same folder holds the raw `comments.jsonl`, the video manifest and the batch notes.
 
 ## Change, update or uninstall
 
+To update an installed skill, paste this into Codex or Claude Code.
+
+> Update my installed ClientLab YouTube Audience Intelligence skill from https://github.com/alan-clark-git/clientlab-youtube-audience-intelligence. Fetch the latest files, read README.md from that copy and follow its update instructions. Keep my saved A/B choice and verify the updated skill.
+
 - **Change the filter.** Ask your agent to include all experience levels or exclude complete beginners. It installs the matching template.
-- **Update.** Ask your agent to update from this repository. It keeps your saved choice. If you installed the original version, your agent will ask the A/B question once.
+- **Update.** The installer updates your existing skill in place. If you installed the original version, your agent will ask the A/B question once.
 - **Uninstall.** Ask your agent to uninstall this skill from the agent you use. Research runs stay in the working folders where you created them.
 
 ## Requirements and limits
 
 - Use local Codex or Claude Code with shell access, Python 3.11 or newer, `venv` and `pip`. Installation needs access to GitHub and PyPI. Research needs access to YouTube.
 - The collector takes the first distinct video entries in the order YouTube returns for the channel's Videos tab. It uses that order as “latest” and does not fetch the separate Shorts or Live tabs.
-- Deleted, hidden, disabled or inaccessible comments may be unavailable. A failed video, short listing or interrupted pagination is reported in the run manifest and, where applicable, the brief. The dataset contains the rows the downloader retrieved, with optional metadata only where available. Parsed publication timestamps are estimates.
-- Research files and your filter choice live on your machine. The agent you already use reads the research to write the brief under that agent's data settings. The skill needs no separate AI service or API key. Keep research files out of version control.
+- Deleted, hidden, disabled or inaccessible comments may be unavailable. A failed video, short listing or interrupted pagination is reported in the run manifest and, where applicable, the report. The dataset contains the rows the downloader retrieved, with optional metadata only where available. Parsed publication timestamps are estimates.
+- Research files and your filter choice live on your machine. The agent you already use reads the research to write the report under that agent's data settings. The skill needs no separate AI service or API key. Keep research files out of version control.
 - Clean installs into both skill directory layouts and discovery in the Codex client were checked on macOS with Python 3.13. Windows, Linux and the Claude Code client were not exercised.
 
 ## Installation instructions for Codex and Claude Code

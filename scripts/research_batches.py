@@ -16,6 +16,16 @@ LEGACY_LABELS = {"E": "retained_explicit", "I": "retained_inferred", "U": "retai
                  "M": "excluded_mismatch"}
 AUDIT_LABELS = LABELS | LEGACY_LABELS
 PREFERENCE_FILE = Path(__file__).resolve().parents[1] / "filtering-preference.json"
+FINDING_TYPES = {"problem", "desire", "failed_attempt", "objection", "language"}
+EVIDENCE_TYPES = {"experience", "opinion", "question", "agreement", "inference"}
+QUOTE_TYPES = {"problem", "desire", "other"}
+REPORT_SECTIONS = (
+    "Filter Check", "Executive Summary", "What They Don't Want", "What They Want",
+    "Voice-of-Customer Language Bank", "Audience Psychology & Marketing Insights",
+    "Potential Content Opportunities",
+)
+REPORT_QUOTE = re.compile(r'(?:“([^”\r\n]+)”|"([^"\r\n]+)")(?:[ \t]+\[row ([1-9]\d*)\])?')
+ROW_REFERENCE = re.compile(r"\[rows? (\d+(?:,\s*\d+)*)\]")
 
 
 class AuditError(Exception):
@@ -107,7 +117,28 @@ def order_grouped_labels(groups, batch, allowed_labels):
     return "".join("C" if creator else assigned[number] for number, creator in creator_flags.items())
 
 
-def validate_note(note, batch, allowed_labels):
+def validate_observations(observations, retained_rows, allow_legacy):
+    if allow_legacy and isinstance(observations, str) and observations.strip():
+        return
+    if not isinstance(observations, list):
+        raise AuditError("Provide a list of observations with category, basis, rows and finding.")
+    for observation in observations:
+        if not isinstance(observation, dict) or set(observation) != {"category", "basis", "rows", "finding"}:
+            raise AuditError("Each observation needs a category, basis, rows and finding.")
+        category, basis = observation["category"], observation["basis"]
+        rows, finding = observation["rows"], observation["finding"]
+        if (not isinstance(category, str) or category not in FINDING_TYPES
+                or not isinstance(basis, str) or basis not in EVIDENCE_TYPES):
+            raise AuditError("Use a supported finding category and evidence basis.")
+        if (not isinstance(rows, list) or not rows
+                or any(type(row) is not int or row not in retained_rows for row in rows)
+                or len(set(rows)) != len(rows)):
+            raise AuditError("Observation sources must be distinct retained rows from this batch.")
+        if not isinstance(finding, str) or not finding.strip():
+            raise AuditError("Each observation needs a finding.")
+
+
+def validate_note(note, batch, allowed_labels, *, allow_legacy=False):
     if not isinstance(note, dict) or set(note) != {"batch", "labels", "observations", "quotes"}:
         raise AuditError("Provide batch, labels, observations and quotes in the batch note.")
     if type(note["batch"]) is not int or note["batch"] != batch["batch"] or not batch["rows"]:
@@ -120,26 +151,32 @@ def validate_note(note, batch, allowed_labels):
     for row, label in zip(batch["rows"], labels):
         if (row["is_creator"] is True) != (label == "C"):
             raise AuditError(f"Creator exclusion disagrees with the verified creator flag at row {row['row']}.")
-    if not isinstance(note["observations"], str) or not note["observations"].strip():
-        raise AuditError("Write a batch observation. State when the batch contained no eligible evidence.")
+    retained_rows = {row["row"]: row["text"] for row, label in zip(batch["rows"], labels)
+                     if label in RETAINED}
+    validate_observations(note["observations"], retained_rows, allow_legacy)
     if not isinstance(note["quotes"], list):
         raise AuditError("Quotes must be a list.")
     checked = set()
     for quote in note["quotes"]:
-        if not isinstance(quote, dict) or set(quote) != {"row", "text"}:
-            raise AuditError("Each quote needs its row number and exact text.")
-        row, phrase = quote["row"], quote["text"]
-        if type(row) is not int or not batch["start"] <= row < batch["next_row"]:
-            raise AuditError("Quote row is outside this batch.")
-        index = row - batch["start"]
-        if (
-            labels[index] not in RETAINED or not isinstance(phrase, str) or "\n" in phrase
-            or not 3 <= len(phrase.split()) <= 8 or phrase not in batch["rows"][index]["text"]
+        if not isinstance(quote, dict) or (
+            set(quote) != {"row", "text", "category"}
+            and not (allow_legacy and set(quote) == {"row", "text"})
         ):
-            raise AuditError(f"Quote for row {row} must use 3–8 exact, consecutive words from a retained row.")
-        if phrase in checked:
-            raise AuditError("Record each excerpt once per batch.")
-        checked.add(phrase)
+            raise AuditError("Each quote needs its row number, category and exact text.")
+        row, phrase = quote["row"], quote["text"]
+        category = quote.get("category")
+        if "category" in quote and (not isinstance(category, str) or category not in QUOTE_TYPES):
+            raise AuditError("Quote category must be problem, desire or other.")
+        if type(row) is not int or row not in retained_rows:
+            raise AuditError(f"Quote for row {row} must come from a retained row in this batch.")
+        if (
+            not isinstance(phrase, str) or not phrase or phrase != phrase.strip()
+            or "\n" in phrase or "\r" in phrase or phrase not in retained_rows[row]
+        ):
+            raise AuditError(f"Quote for row {row} must be an exact, single-line excerpt.")
+        if (row, phrase) in checked:
+            raise AuditError("Record each excerpt once per source row.")
+        checked.add((row, phrase))
     return labels
 
 
@@ -162,7 +199,8 @@ def audit(run, manifest, brief=None):
     if digest != manifest["dataset_sha256"]:
         raise AuditError("The dataset no longer matches the collection manifest.")
     counts = dict.fromkeys(AUDIT_LABELS, 0)
-    verified_quotes = set()
+    verified_quotes = {}
+    retained_rows = set()
     start, offset = 1, 0
     records = records_for(run)
     for number, path in enumerate(records, 1):
@@ -172,10 +210,13 @@ def audit(run, manifest, brief=None):
             if record.get(key) != batch[key]:
                 raise AuditError(f"Dataset coverage disagrees with batch {number}.")
         labels = validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")},
-                               batch, AUDIT_LABELS)
-        verified_quotes.update(quote["text"] for quote in record["quotes"])
-        for label in labels:
+                               batch, AUDIT_LABELS, allow_legacy=True)
+        verified_quotes.update({(quote["row"], quote["text"]): quote.get("category")
+                                for quote in record["quotes"]})
+        for row, label in zip(batch["rows"], labels):
             counts[label] += 1
+            if label in RETAINED:
+                retained_rows.add(row["row"])
         start, offset = batch["next_row"], batch["next_offset"]
     if dataset.stat().st_size != offset or manifest["comments"] != start - 1:
         raise AuditError("The batch notes do not cover every collected comment. Continue with the next batch.")
@@ -184,27 +225,63 @@ def audit(run, manifest, brief=None):
     summary = {"batches": len(records), "processed": start - 1, "retained": retained,
                "excluded": start - 1 - retained, "breakdown": breakdown}
     if brief:
-        summary["brief_words"] = verify_brief(brief, summary, manifest, verified_quotes)
+        summary["report_words"] = verify_brief(brief, summary, manifest, verified_quotes, retained_rows)
     return summary
 
 
-def verify_brief(path, summary, manifest, verified_quotes):
+def markdown_sections(content, level):
+    pieces = re.split(rf"^{level} (.+)$", content, flags=re.M)
+    return list(zip(pieces[1::2], pieces[2::2]))
+
+
+def quote_source(match):
+    return int(match[3]) if match[3] else None, match[1] or match[2]
+
+
+def verify_brief(path, summary, manifest, verified_quotes, retained_rows):
     content = path.read_text(encoding="utf-8")
-    headings = re.findall(r"^### (.+)$", content, re.M)
-    expected = ["Filter Check", "5–6 Core Audience Truths", "The Single Biggest Takeaway"]
-    if headings != expected:
-        raise AuditError("Use the three brief headings from the installed skill, in order.")
-    words = len(content.split())
-    if words >= 600:
-        raise AuditError(f"The brief has {words} words. Keep it under 600.")
-    totals = re.search(r"^Total comments: (\d+) \| [^\n]+?: (\d+) \(", content, re.M)
+    sections = markdown_sections(content, "###")
+    if tuple(heading for heading, _ in sections) != REPORT_SECTIONS:
+        raise AuditError("Use Filter Check and all six research report headings in order.")
+    if any(not body.strip() for _, body in sections):
+        raise AuditError("Add content to every section. State when evidence is insufficient.")
+    sections = dict(sections)
+    filter_check = sections["Filter Check"]
+    totals = re.search(r"^Total comments: (\d+) \| [^\n]+?: (\d+) \(", filter_check, re.M)
     if not totals or tuple(map(int, totals.groups())) != (summary["processed"], summary["retained"]):
         raise AuditError("The Filter Check counts disagree with the batch records.")
-    if manifest["status"] != "complete" and "Coverage: " not in content:
-        raise AuditError("Include a Coverage line for incomplete collection.")
-    if any(phrase not in verified_quotes for phrase in re.findall("“([^”\n]+)”", content)):
-        raise AuditError("Every quoted phrase in the brief must match a verified batch excerpt.")
-    return words
+    if manifest["status"] != "complete" and not re.search(r"^Coverage: [^\s].*$", filter_check, re.M):
+        raise AuditError("Include a Coverage line in Filter Check for incomplete collection.")
+    for quoted in REPORT_QUOTE.finditer(content):
+        if quote_source(quoted) not in verified_quotes:
+            line = content.count("\n", 0, quoted.start()) + 1
+            raise AuditError(f"Quote on line {line} needs its exact verified batch excerpt and source [row N].")
+    for reference in ROW_REFERENCE.findall(content):
+        if any(int(row) not in retained_rows for row in reference.split(",")):
+            raise AuditError(f"Report reference must use retained rows: {reference}.")
+    bank = markdown_sections(sections["Voice-of-Customer Language Bank"], "####")
+    if [heading for heading, _ in bank] != ["Problem language", "Desire language"]:
+        raise AuditError("The language bank needs Problem language and Desire language subsections.")
+    bank_sources = set()
+    for (heading, body), category in zip(bank, ("problem", "desire")):
+        entries = [line.strip() for line in body.splitlines() if line.strip()]
+        if entries == ["No suitable exact phrases in the retained comments."]:
+            if category in verified_quotes.values():
+                raise AuditError(f"{heading} has verified phrases available.")
+            continue
+        if not entries:
+            raise AuditError(f"Add verified quotes or an evidence note under {heading}.")
+        for entry in entries:
+            quoted = REPORT_QUOTE.fullmatch(entry[2:]) if entry.startswith("- ") else None
+            if not quoted:
+                raise AuditError(f"Write each {heading} entry as a quoted bullet with its source row.")
+            source = quote_source(quoted)
+            if verified_quotes[source] not in {category, None}:
+                raise AuditError(f"Quote from row {source[0]} does not belong under {heading}.")
+            if source[1] in bank_sources:
+                raise AuditError("Include each exact phrase only once in the language bank.")
+            bank_sources.add(source[1])
+    return len(content.split())
 
 
 def main():
@@ -214,8 +291,8 @@ def main():
     commands.add_parser("next", help="Read the next unrecorded batch.")
     record = commands.add_parser("record", help="Validate and save batch notes.")
     record.add_argument("--file", type=Path, required=True)
-    check = commands.add_parser("audit", help="Verify complete coverage and optionally the final brief.")
-    check.add_argument("--brief", type=Path)
+    check = commands.add_parser("audit", help="Verify complete coverage and optionally the research report.")
+    check.add_argument("--report", "--brief", type=Path)
     args = parser.parse_args()
     try:
         manifest = manifest_for(args.run)
@@ -227,7 +304,7 @@ def main():
         elif args.action == "record":
             record_batch(args.run, read_json(args.file))
         else:
-            print(json.dumps(audit(args.run, manifest, args.brief), indent=2))
+            print(json.dumps(audit(args.run, manifest, args.report), indent=2))
     except (AuditError, OSError, ValueError, KeyError) as error:
         print(f"Batch error: {error}", file=sys.stderr)
         return 2
