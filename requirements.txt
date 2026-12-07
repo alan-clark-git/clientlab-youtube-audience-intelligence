@@ -1,0 +1,2 @@
+yt-dlp==2026.12.6
+youtube-comment-downloader @ https://codeload.github.com/egbertbouman/youtube-comment-downloader/zip/3f557bc8023d9e3ab9edda93bcd516ca2b33d3c1#sha256=fa6848355943a8c70e92638d977ad499e0dbc38b2f618ea6a6ea0051f5b58203

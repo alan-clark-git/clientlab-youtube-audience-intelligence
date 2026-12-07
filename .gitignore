@@ -1,0 +1,22 @@
+# Personalised skill and research
+SKILL.md
+audience-profile.json
+*audience-profile*.json
+.clientlab-research/
+audience-psychology-brief*.md
+*.jsonl
+manifest.json
+batch-notes/
+
+# Local tools and secrets
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+.agent-cache/
