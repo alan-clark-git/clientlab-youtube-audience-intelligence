@@ -14,6 +14,17 @@ PREFERENCE = "filtering-preference.json"
 LEGACY_PROFILE = "audience-profile.json"
 AGENT_ROOTS = {"codex": ".agents", "claude-code": ".claude"}
 TEMPLATES = {"A": "SKILL.all-experience.md", "B": "SKILL.exclude-beginners.md"}
+SETUP_QUESTION = """Before we set up your skill, let's establish whether you want to filter out comments from complete beginners.
+
+For example, if your business targets business owners already generating $50,000 per month, you probably don't want insights from people who haven't started a business yet.
+
+**Whose comments would you like to analyse?**
+
+A. All experience levels (recommended default).
+
+B. Exclude complete beginners.
+
+Please select A or B."""
 COLLECTOR = "collect_comments.py"
 BATCHES = "research_batches.py"
 
@@ -196,9 +207,11 @@ def main():
         destination = destination_for(args.agent)
         if args.action == "status":
             selected = existing_preference(destination)
-            print(json.dumps({"installed": selected is not None, "migration_required": selected == "legacy",
-                              "template": selected if selected in TEMPLATES else None,
-                              "destination": str(destination)}, ensure_ascii=False))
+            status = {"installed": selected is not None, "migration_required": selected == "legacy",
+                      "template": selected if selected in TEMPLATES else None, "destination": str(destination)}
+            if selected not in TEMPLATES:
+                status["setup_question"] = SETUP_QUESTION
+            print(json.dumps(status, ensure_ascii=False))
         elif args.action == "install":
             print(f"Installed and verified {install(destination, args.template)}")
         elif args.action == "verify":
