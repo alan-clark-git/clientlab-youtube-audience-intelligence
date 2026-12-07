@@ -10,7 +10,7 @@ Your AI looks for patterns in what people want, where they get stuck and what th
 
 Paste this into a local Codex or Claude Code chat.
 
-> Install ClientLab YouTube Audience Intelligence from https://github.com/alan-clark-git/clientlab-youtube-audience-intelligence/blob/main/README.md. Fetch the current repository and read README.md from that copy before asking me the A/B setup question. Then install and verify the skill for this agent.
+> Install ClientLab YouTube Audience Intelligence from https://github.com/alan-clark-git/clientlab-youtube-audience-intelligence. Fetch the current repository and read README.md from that copy before asking me the A/B setup question. Then install and verify the skill for this agent.
 
 During setup, choose whether to include all experience levels or exclude complete beginners. Your agent installs one skill, `youtube-audience-intelligence`, with its own Python environment. Allow downloads and access to your personal skills folder if your agent asks.
 
