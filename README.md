@@ -4,7 +4,7 @@ A free research skill by Alan Clark, founder of [ClientLab](https://www.clientla
 
 Pick a YouTube creator who already attracts the people you want to reach. Give your AI the channel and tell it how many of the latest videos to analyse. If you ask for 30, it goes to the channel and gathers the comments and replies it can retrieve from those 30 videos.
 
-Your AI looks for patterns in what people want, where they get stuck and what they distrust. You get a short Audience Psychology Brief in the chat and a Markdown copy in your working folder.
+Your AI looks for patterns in what people want, where they get stuck and what they distrust. You get a short Audience Psychology Brief in the chat and a copy alongside the comments in your project.
 
 ## Install
 
@@ -19,6 +19,8 @@ During setup, choose whether to include all experience levels or exclude complet
 > Run YouTube Audience Intelligence on @ExampleChannel's latest 30 videos.
 
 You can also give the agent a channel name or link. It will ask which channel you mean if the name is ambiguous. Start a fresh chat if the skill has just been installed and does not appear yet. You can also invoke it as `$youtube-audience-intelligence` in Codex or `/youtube-audience-intelligence` in Claude Code.
+
+Each run gets its own visible folder under `YouTube Audience Research` in your project. Open `comments.md` to read the collected comments and `audience-psychology-brief.md` for the interpretation. The same folder holds the raw `comments.jsonl`, the video manifest and the batch notes.
 
 ## Change, update or uninstall
 

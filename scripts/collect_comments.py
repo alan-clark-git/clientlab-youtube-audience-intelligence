@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover channel uploads and collect comments into one JSONL file."""
+"""Discover channel uploads and save comments and coverage in a run folder."""
 
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from importlib.metadata import distribution, version
@@ -244,6 +245,56 @@ def write_manifest(path, manifest):
     temporary.replace(path)
 
 
+def new_run_directory(url):
+    root = Path.cwd() / "YouTube Audience Research"
+    root.mkdir(exist_ok=True)
+    channel = unquote(urlsplit(url).path.split("/")[-2]).removeprefix("@")
+    date = datetime.now().strftime("%Y-%m-%d")
+    return Path(tempfile.mkdtemp(prefix=f"{channel}-{date}-", dir=root))
+
+
+def export_comments(run, manifest):
+    if manifest.get("status") not in {"complete", "partial", "failed"}:
+        raise CollectionError("Finish collection before exporting the comments document.")
+    target = run / "comments.md"
+    temporary = None
+    try:
+        with (
+            (run / "comments.jsonl").open(encoding="utf-8") as source,
+            tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=run,
+                                        prefix=".comments-", suffix=".tmp", delete=False) as report,
+        ):
+            temporary = Path(report.name)
+            report.write("# Collected YouTube comments\n\n")
+            report.write(f"{manifest['comments']} comments. Collection status is **{manifest['status']}**. "
+                         "See [the manifest](manifest.json) for video coverage.\n\n")
+            rows = map(json.loads, source)
+            number = 0
+            for position, video in enumerate(manifest["videos"], 1):
+                report.write(f"## Video {position} ({video['comments']} comments)\n\n")
+                for line in (video.get("title") or video["id"]).splitlines():
+                    report.write(f"    {line}\n")
+                report.write("\n")
+                for _ in range(video["comments"]):
+                    row = next(rows, None)
+                    if row is None or row["video_id"] != video["id"]:
+                        raise CollectionError("The comments dataset and video counts disagree.")
+                    number += 1
+                    kind = "reply" if row["is_reply"] else "comment"
+                    heading = f"Creator {kind}" if row["is_creator"] is True else kind.capitalize()
+                    report.write(f"### {heading} {number}\n\n")
+                    for line in row["text"].splitlines() or [""]:
+                        report.write(f"    {line}\n")
+                    report.write("\n")
+            if number != manifest["comments"] or next(rows, None) is not None:
+                raise CollectionError("The comments dataset and manifest totals disagree.")
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return target
+
+
 def process_video(video, dataset, digest):
     seen = set()
 
@@ -270,8 +321,11 @@ def process_video(video, dataset, digest):
     return False
 
 
-def collect(url, count, output):
-    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+def collect(url, count, output=None):
+    if output is None:
+        output = new_run_directory(url)
+    else:
+        output.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest_path = output / "manifest.json"
     manifest = {
         "schema": 1, "channel_url": url, "started_utc": utc_now(), "requested_videos": count,
@@ -325,7 +379,8 @@ def collect(url, count, output):
     manifest["finished_utc"] = utc_now()
     manifest["dataset_sha256"] = digest.hexdigest()
     write_manifest(manifest_path, manifest)
-    return manifest
+    export_comments(output, manifest)
+    return output, manifest
 
 
 def positive_count(value):
@@ -363,7 +418,9 @@ def main():
     fetch = commands.add_parser("collect", help="Write comments and a manifest to a new run directory.")
     fetch.add_argument("--channel", required=True)
     fetch.add_argument("--videos", required=True, type=positive_count)
-    fetch.add_argument("--output", required=True, type=Path)
+    fetch.add_argument("--output", type=Path, help="Override the run folder in YouTube Audience Research.")
+    export = commands.add_parser("export-comments", help="Create a readable comments document from a saved run.")
+    export.add_argument("--run", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.self_check:
@@ -374,13 +431,17 @@ def main():
             url = channel_url(args.channel)
             if url is None:
                 raise CollectionError("Resolve the channel name first, then collect using its channel URL.")
-            manifest = collect(url, args.videos, args.output)
+            output, manifest = collect(url, args.videos, args.output)
             print(json.dumps({"status": manifest["status"], "comments": manifest["comments"],
-                              "manifest": str(args.output / "manifest.json")}, ensure_ascii=False))
+                              "run_dir": str(output), "manifest": str(output / "manifest.json"),
+                              "comments_document": str(output / "comments.md")}, ensure_ascii=False))
             return {"complete": 0, "partial": 3, "failed": 4}[manifest["status"]]
+        elif args.action == "export-comments":
+            manifest = json.loads((args.run / "manifest.json").read_text(encoding="utf-8"))
+            print(export_comments(args.run, manifest))
         else:
-            parser.error("Choose resolve, collect or --self-check.")
-    except (CollectionError, OSError, ValueError) as error:
+            parser.error("Choose resolve, collect, export-comments or --self-check.")
+    except (CollectionError, OSError, ValueError, KeyError) as error:
         print(f"Collection error: {error}", file=sys.stderr)
         return 2
     return 0

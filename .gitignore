@@ -4,6 +4,7 @@ filtering-preference.json
 audience-profile.json
 *audience-profile*.json
 .clientlab-research/
+YouTube Audience Research/
 audience-psychology-brief*.md
 *.jsonl
 manifest.json
