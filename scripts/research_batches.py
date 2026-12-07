@@ -10,11 +10,12 @@ from pathlib import Path
 
 BATCH_SIZE = 175
 DISPLAY_LIMIT = 25_000
-RETAINED = "EIU"
-LABELS = {
-    "E": "retained_explicit", "I": "retained_inferred", "U": "retained_unstated",
-    "C": "excluded_creator", "N": "excluded_noise", "M": "excluded_mismatch",
-}
+RETAINED = "REIU"
+LABELS = {"R": "retained", "C": "excluded_creator", "N": "excluded_noise", "B": "excluded_beginner"}
+LEGACY_LABELS = {"E": "retained_explicit", "I": "retained_inferred", "U": "retained_unstated",
+                 "M": "excluded_mismatch"}
+AUDIT_LABELS = LABELS | LEGACY_LABELS
+PREFERENCE_FILE = Path(__file__).resolve().parents[1] / "filtering-preference.json"
 
 
 class AuditError(Exception):
@@ -77,14 +78,23 @@ def next_batch(run):
     return batch_from(run / "comments.jsonl", len(records) + 1, start, offset)
 
 
-def validate_note(note, batch):
+def record_labels():
+    selected = read_json(PREFERENCE_FILE) if PREFERENCE_FILE.exists() else "A"
+    if selected == "A":
+        return "RCN"
+    if selected == "B":
+        return "RCNB"
+    raise AuditError("The saved filtering preference must be A or B.")
+
+
+def validate_note(note, batch, allowed_labels):
     if not isinstance(note, dict) or set(note) != {"batch", "labels", "observations", "quotes"}:
         raise AuditError("Provide batch, labels, observations and quotes in the batch note.")
     if type(note["batch"]) is not int or note["batch"] != batch["batch"] or not batch["rows"]:
         raise AuditError("The note must describe the next nonempty batch.")
     labels = note["labels"]
-    if not isinstance(labels, str) or len(labels) != len(batch["rows"]) or set(labels) - LABELS.keys():
-        raise AuditError("Write exactly one E/I/U/C/N/M label for each batch row, in order.")
+    if not isinstance(labels, str) or len(labels) != len(batch["rows"]) or set(labels).difference(allowed_labels):
+        raise AuditError(f"Write exactly one {'/'.join(allowed_labels)} label for each batch row, in order.")
     for row, label in zip(batch["rows"], labels):
         if (row["is_creator"] is True) != (label == "C"):
             raise AuditError(f"Creator exclusion disagrees with the verified creator flag at row {row['row']}.")
@@ -112,7 +122,7 @@ def validate_note(note, batch):
 
 def record_batch(run, note):
     batch = next_batch(run)
-    validate_note(note, batch)
+    validate_note(note, batch, record_labels())
     directory = run / "batch-notes"
     directory.mkdir(exist_ok=True)
     record = {key: value for key, value in batch.items() if key != "rows"} | note
@@ -128,7 +138,7 @@ def audit(run, manifest, brief=None):
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     if digest != manifest["dataset_sha256"]:
         raise AuditError("The dataset no longer matches the collection manifest.")
-    breakdown = {label: 0 for label in LABELS.values()}
+    counts = dict.fromkeys(AUDIT_LABELS, 0)
     verified_quotes = set()
     start, offset = 1, 0
     records = records_for(run)
@@ -138,14 +148,16 @@ def audit(run, manifest, brief=None):
         for key in ("start", "next_row", "start_offset", "next_offset"):
             if record.get(key) != batch[key]:
                 raise AuditError(f"Dataset coverage disagrees with batch {number}.")
-        validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")}, batch)
+        validate_note({key: record[key] for key in ("batch", "labels", "observations", "quotes")},
+                      batch, AUDIT_LABELS)
         verified_quotes.update(quote["text"] for quote in record["quotes"])
         for label in record["labels"]:
-            breakdown[LABELS[label]] += 1
+            counts[label] += 1
         start, offset = batch["next_row"], batch["next_offset"]
     if dataset.stat().st_size != offset or manifest["comments"] != start - 1:
         raise AuditError("The batch notes do not cover every collected comment. Continue with the next batch.")
-    retained = sum(breakdown[LABELS[label]] for label in RETAINED)
+    retained = sum(counts[label] for label in RETAINED)
+    breakdown = {name: counts[label] for label, name in AUDIT_LABELS.items() if label in LABELS or counts[label]}
     summary = {"batches": len(records), "processed": start - 1, "retained": retained,
                "excluded": start - 1 - retained, "breakdown": breakdown}
     if brief:

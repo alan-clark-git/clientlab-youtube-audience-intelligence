@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Install or maintain the personalised user-level skill."""
+"""Install or maintain the user-level skill."""
 
 import argparse
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -11,9 +10,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NAME = "youtube-audience-intelligence"
-PROFILE = "audience-profile.json"
+PREFERENCE = "filtering-preference.json"
+LEGACY_PROFILE = "audience-profile.json"
 AGENT_ROOTS = {"codex": ".agents", "claude-code": ".claude"}
-TOKEN = re.compile(r"\{\{\s*([A-Z][A-Z_]+)\s*\}\}")
+TEMPLATES = {"A": "SKILL.all-experience.md", "B": "SKILL.exclude-beginners.md"}
 COLLECTOR = "collect_comments.py"
 BATCHES = "research_batches.py"
 
@@ -30,18 +30,6 @@ def python_in(skill):
     if sys.platform == "win32":
         return skill / ".venv" / "Scripts" / "python.exe"
     return skill / ".venv" / "bin" / "python"
-
-
-def read_profile(path):
-    try:
-        profile = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise InstallError(f"Could not read the audience profile at {path}: {error}") from error
-    if not isinstance(profile, dict) or any(
-        not isinstance(value, str) or not value.strip() for value in profile.values()
-    ):
-        raise InstallError("The audience profile must be a JSON object with nonempty text values.")
-    return {key: value.strip() for key, value in profile.items()}
 
 
 def validate_skill(content, folder_name=NAME):
@@ -63,30 +51,8 @@ def validate_skill(content, folder_name=NAME):
         not isinstance(description, str)
         or not 1 <= len(description.strip()) <= 1024
         or not description.isprintable()
-        or TOKEN.search(content)
     ):
-        raise InstallError("The skill has an invalid description or unresolved template fields.")
-
-
-def render_skill(template, profile):
-    fields = set(TOKEN.findall(template))
-    missing, extra = fields - profile.keys(), profile.keys() - fields
-    if missing or extra:
-        raise InstallError(
-            f"Audience profile fields do not match the template. Missing: {sorted(missing)}. "
-            f"Unexpected: {sorted(extra)}."
-        )
-    for field in ("DESCRIPTION", "SIGNAL_LABEL", "EXCLUSION_LABEL"):
-        if not profile[field].isprintable() or "<" in profile[field] or ">" in profile[field]:
-            raise InstallError(f"{field} must be a single line of plain text.")
-    # JSON's double-quoted string is valid YAML for the printable characters accepted above.
-    content = TOKEN.sub(
-        lambda token: json.dumps(profile["DESCRIPTION"], ensure_ascii=False)
-        if token[1] == "DESCRIPTION" else profile[token[1]],
-        template,
-    )
-    validate_skill(content)
-    return content
+        raise InstallError("The skill has an invalid description.")
 
 
 def run_python(python, args, label, timeout=90):
@@ -98,7 +64,8 @@ def run_python(python, args, label, timeout=90):
 
 def verify(skill, name=NAME):
     validate_skill((skill / "SKILL.md").read_text(encoding="utf-8"), name)
-    read_profile(skill / PROFILE)
+    if existing_preference(skill) not in TEMPLATES:
+        raise InstallError("Migrate the previous installation by selecting template A or B.")
     if not (skill / "requirements.txt").is_file():
         raise InstallError("The installed dependency specification is missing.")
     python = python_in(skill)
@@ -108,19 +75,27 @@ def verify(skill, name=NAME):
     run_python(python, [str(scripts / BATCHES), "--help"], "Batch script verification")
 
 
-def existing_profile(destination):
+def existing_preference(destination):
     if destination.is_symlink() or destination.exists() and not destination.is_dir():
         raise InstallError(f"The destination is not a regular skill directory: {destination}.")
     if not destination.exists():
         return None
-    if not (destination / PROFILE).is_file():
-        raise InstallError(
-            f"A skill already exists at {destination} without a managed audience profile. "
-            "Review or move that installation before continuing."
-        )
-    if (destination / PROFILE).is_symlink():
-        raise InstallError(f"The installed audience profile is a symbolic link: {destination / PROFILE}.")
-    return read_profile(destination / PROFILE)
+    preference = destination / PREFERENCE
+    legacy = destination / LEGACY_PROFILE
+    for marker in (preference, legacy):
+        if marker.is_symlink() or marker.exists() and not marker.is_file():
+            raise InstallError(f"The installation marker is not a regular file: {marker}.")
+    if preference.is_file():
+        try:
+            selected = json.loads(preference.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise InstallError(f"The saved filtering preference is invalid: {preference}.") from error
+        if not isinstance(selected, str) or selected not in TEMPLATES:
+            raise InstallError(f"The saved filtering preference must be A or B: {preference}.")
+        return selected
+    if legacy.is_file() and (destination / "SKILL.md").is_file():
+        return "legacy"
+    raise InstallError(f"An unmanaged skill directory already exists at {destination}. Review or move it first.")
 
 
 def check_prerequisites():
@@ -136,18 +111,13 @@ def check_prerequisites():
     return venv.EnvBuilder
 
 
-def install(destination, profile_path=None, replace=False):
+def install(destination, selected=None):
     environment_builder = check_prerequisites()
-    if replace and not profile_path:
-        raise InstallError("--replace-audience requires a new --profile.")
-    previous = existing_profile(destination)
-    if previous is None and profile_path is None:
-        raise InstallError("Generate the audience profile with your agent before installing.")
-    if previous is not None and profile_path and not replace:
-        raise InstallError("An audience is already configured. Omit --profile to keep it, or use --replace-audience after the user requests a change.")
-    profile = read_profile(profile_path) if profile_path else previous
-    template = (ROOT / "templates" / "SKILL.template.md").read_text(encoding="utf-8")
-    content = render_skill(template, profile)
+    previous = existing_preference(destination)
+    selected = previous if selected is None else selected
+    if selected not in TEMPLATES:
+        raise InstallError("Select template A or B before installing or migrating. See the README.")
+    template = ROOT / "templates" / TEMPLATES[selected]
     destination.parent.mkdir(parents=True, exist_ok=True)
     lock = destination.parent / f".{NAME}-install"
     try:
@@ -158,11 +128,12 @@ def install(destination, profile_path=None, replace=False):
     staged = lock / "staged"
     backup = lock / "previous"
     try:
-        if existing_profile(destination) != previous:
-            raise InstallError("The installed audience changed. Check its current status before retrying.")
+        if existing_preference(destination) != previous:
+            raise InstallError("The installed filtering preference changed. Check its status before retrying.")
         staged.mkdir(mode=0o700)
-        (staged / "SKILL.md").write_text(content, encoding="utf-8")
-        (staged / PROFILE).write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        shutil.copyfile(template, staged / "SKILL.md")
+        (staged / PREFERENCE).write_text(json.dumps(selected) + "\n", encoding="utf-8")
+        validate_skill((staged / "SKILL.md").read_text(encoding="utf-8"))
         for filename in ("requirements.txt", "LICENSE"):
             shutil.copyfile(ROOT / filename, staged / filename)
         (staged / "scripts").mkdir()
@@ -207,7 +178,7 @@ def uninstall(destination):
     lock = destination.parent / f".{NAME}-install"
     lock.mkdir(mode=0o700)
     try:
-        existing_profile(destination)
+        existing_preference(destination)
         shutil.rmtree(destination)
     finally:
         lock.rmdir()
@@ -217,18 +188,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["status", "install", "verify", "uninstall"])
     parser.add_argument("--agent", required=True, choices=AGENT_ROOTS)
-    parser.add_argument("--profile", type=Path)
-    parser.add_argument("--replace-audience", action="store_true")
+    parser.add_argument("--template", choices=TEMPLATES)
     args = parser.parse_args()
-    if args.action != "install" and (args.profile or args.replace_audience):
-        parser.error("--profile and --replace-audience apply only to install")
+    if args.action != "install" and args.template:
+        parser.error("--template applies only to install")
     try:
         destination = destination_for(args.agent)
         if args.action == "status":
-            print(json.dumps({"installed": existing_profile(destination) is not None,
+            selected = existing_preference(destination)
+            print(json.dumps({"installed": selected is not None, "migration_required": selected == "legacy",
+                              "template": selected if selected in TEMPLATES else None,
                               "destination": str(destination)}, ensure_ascii=False))
         elif args.action == "install":
-            print(f"Installed and verified {install(destination, args.profile, args.replace_audience)}")
+            print(f"Installed and verified {install(destination, args.template)}")
         elif args.action == "verify":
             verify(destination, destination.name)
             print(f"Verified {destination}")
